@@ -1046,6 +1046,12 @@ h1 {
   .titre-final { font-size: clamp(2.2rem, 12vw, 3.4rem); }
 }
 
+/* ---------- Bouton verrouillé jusqu'à minuit ---------- */
+.btn:disabled { opacity: 0.4; cursor: default; filter: grayscale(0.35); box-shadow: none; }
+.indice-minuit { font-size: 1rem; color: var(--rose-poudre); opacity: 0.9; max-width: 30ch; }
+.ecran.actif .btn.pret { animation: pret 1.4s ease-in-out infinite; }
+@keyframes pret { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 rgba(224,184,114,0); } 50% { transform: scale(1.06); box-shadow: 0 0 26px rgba(224,184,114,0.6); } }
+
 </style>
   <script>
 window.addEventListener("DOMContentLoaded",function(){
@@ -1395,19 +1401,59 @@ window.addEventListener("DOMContentLoaded",function(){
   /* ==========================================================
      4. COMPTE À REBOURS jusqu'au 1er janvier 2027 (heure du téléphone)
      ========================================================== */
-  (function () {
-    const el = $('compte');
-    if (!el) return;
+  const Compte = (function () {
+    const el = $('compte'), btn = $('btn-decouvrir'), indice = $('indice-minuit');
+    // Moment de l'ouverture : 1er janvier 2027, 00 h 00 pile, dans le fuseau horaire de son téléphone
     const cible = new Date(2027, 0, 1, 0, 0, 0).getTime();
+    // Pour que Benjamin puisse tester avant minuit : ajouter #test-benjamin à la fin du lien
+    const modeTest = (location.hash === '#test-benjamin');
+    let decalage = 0;            // écart entre l'heure réelle (serveur) et l'horloge du téléphone
+    let ouvert = false, premier = true;     // premier = première vérification, au chargement de la page
+    function maintenant() { return Date.now() + decalage; }
     function bloc(v, l) { return '<span class="cb"><b>' + String(v).padStart(2, '0') + '</b><i>' + l + '</i></span>'; }
+    function ouvrir(enDirect) {
+      if (ouvert) return;
+      ouvert = true;
+      if (el) el.innerHTML = '<span class="compte-fin">2027 est là ✨</span>';
+      if (btn) { btn.disabled = false; btn.classList.add('pret'); }
+      if (indice) indice.textContent = enDirect ? "🎉 Il est minuit : c'est l'heure !" : '';
+      if (enDirect) { annoncer('🎆 Bonne année !'); try { navigator.vibrate && navigator.vibrate([200, 100, 200, 100, 400]); } catch (e) {} }
+    }
     function maj() {
-      const r = cible - Date.now();
-      if (r <= 0) { el.innerHTML = '<span class="compte-fin">2027 est là ✨</span>'; return false; }
-      const s = Math.floor(r / 1000);
-      el.innerHTML = bloc(Math.floor(s / 86400), 'jours') + bloc(Math.floor(s % 86400 / 3600), 'heures') + bloc(Math.floor(s % 3600 / 60), 'min') + bloc(s % 60, 'sec');
+      if (modeTest) { ouvrir(false); if (indice) indice.textContent = '🔧 Mode test (avant minuit)'; return false; }
+      const r = cible - maintenant();
+      if (r <= 0) { ouvrir(!premier); return false; }
+      if (el) {
+        const s = Math.floor(r / 1000);
+        el.innerHTML = bloc(Math.floor(s / 86400), 'jours') + bloc(Math.floor(s % 86400 / 3600), 'heures') + bloc(Math.floor(s % 3600 / 60), 'min') + bloc(s % 60, 'sec');
+      }
       return true;
     }
-    if (maj()) { const t = setInterval(function () { if (!maj()) clearInterval(t); }, 1000); }
+    // Heure réelle donnée par le serveur : changer l'heure du téléphone ne sert donc à rien (si Internet est là)
+    function synchroniser() {
+      if (!window.fetch || location.protocol === 'file:') return;
+      const ctl = window.AbortController ? new AbortController() : null;
+      const stop = setTimeout(function () { if (ctl) ctl.abort(); }, 5000);
+      const t0 = Date.now();
+      fetch(location.href.split('#')[0], { method: 'HEAD', cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+        .then(function (r) {
+          clearTimeout(stop);
+          const d = r.headers.get('Date');
+          if (!d) return;
+          const serveur = new Date(d).getTime();
+          if (isNaN(serveur)) return;
+          decalage = serveur - Math.round((t0 + Date.now()) / 2);   // on compense le temps de trajet
+          maj();
+        }).catch(function () { clearTimeout(stop); });
+    }
+    const demarre = maj();
+    premier = false;
+    if (demarre) {
+      const t = setInterval(function () { if (!maj()) clearInterval(t); }, 1000);
+      synchroniser();
+      document.addEventListener('visibilitychange', function () { if (!document.hidden && !ouvert) synchroniser(); });
+    }
+    return { estOuvert: function () { return ouvert; } };
   })();
 
   // Titre : « 2027 » lettre par lettre
@@ -1462,6 +1508,7 @@ window.addEventListener("DOMContentLoaded",function(){
   document.addEventListener('click', function (ev) {
     const b = ev.target.closest('[data-action="suivant"]');
     if (!b || verrou) return;
+    if (indexEcran === 0 && !Compte.estOuvert()) { annoncer('Patience… minuit n\'a pas encore sonné 😉'); return; }
     verrou = true; setTimeout(function () { verrou = false; }, 600);
     if (indexEcran === 0) {                           // premier toucher : plein écran, son, spectacle
       try { const r = document.documentElement; (r.requestFullscreen || r.webkitRequestFullscreen).call(r); } catch (e) {}
@@ -1507,7 +1554,8 @@ window.addEventListener("DOMContentLoaded",function(){
         <h1 id="titre-1" class="reveal" style="--d:.6s">Une surprise pour entrer dans 2027…</h1>
         <p class="texte reveal" style="--d:1.1s">Une année s'achève, une autre commence. Mets le son, et prépare-toi : ça va faire du bruit 🎆</p>
         <div class="compte reveal" style="--d:1.4s" id="compte" aria-label="Compte à rebours jusqu'à 2027"></div>
-        <button type="button" class="btn btn-principal reveal" style="--d:2s" data-action="suivant">Découvrir ma surprise</button>
+        <button type="button" class="btn btn-principal reveal" style="--d:2s" id="btn-decouvrir" data-action="suivant" disabled>Découvrir ma surprise</button>
+        <p class="indice-minuit reveal" style="--d:2.4s" id="indice-minuit">🔒 La surprise s'ouvrira à minuit pile, le 1er janvier</p>
       </div>
     </section>
 
